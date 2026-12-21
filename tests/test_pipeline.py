@@ -2,8 +2,10 @@
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 BUNDLE = Path(__file__).resolve().parents[1]
@@ -36,6 +38,12 @@ with open(os.environ["TEST_CALLS"], "a") as f:
     f.write(json.dumps(record) + "\n")
 if match:
     mode = os.environ.get("TEST_SUBTASK_MODE", "done")
+    if mode == "hold":
+        release = Path(os.environ["TEST_RELEASE"])
+        deadline = time.monotonic() + 15
+        while not release.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        mode = "done" if release.exists() else "blocked"
     if mode == "blocked":
         print(f"SUBTASK_BLOCKED: #{issue} — test blocker")
     elif mode == "done":
@@ -262,6 +270,73 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(r.returncode, 1)
                 self.assertEqual([r["issue"] for r in self.records()[before:]], ["48"])
                 self.assertEqual(json.loads(self.tracker.read_text())["states"]["49"], "OPEN")
+
+    def test_detached_epic_survives_shell_cleanup_and_refuses_another_launch(self):
+        manifest = self.manifest(order=[48], deps={})
+        release = self.base / "release"
+        ready = self.base / "returned"
+        logdir = self.repo / ".claude/dev-pipeline/epics/epic-44"
+        # Simulate a host that reaps the entire shell process group after a tool call.
+        with subprocess.Popen(
+            ["bash", "-c", 'bash "$1" --detach "$2" || exit $?; touch "$3"; sleep 30',
+             "test", str(SCRIPTS / "run-epic.sh"), str(manifest), str(ready)],
+            cwd=self.repo, start_new_session=True, stdout=subprocess.DEVNULL,
+            env={**self.env, "TEST_SUBTASK_MODE": "hold", "TEST_RELEASE": str(release)},
+        ) as shell:
+            try:
+                self.wait_for(lambda: ready.exists() or shell.poll() is not None)
+                self.assertIsNone(shell.poll())
+                pid = int((logdir / "run.pid").read_text())
+                self.assertEqual(os.getsid(pid), pid)
+            finally:
+                if shell.poll() is None:
+                    os.killpg(shell.pid, signal.SIGTERM)
+                shell.wait(timeout=5)
+        try:
+            self.wait_for(self.calls.exists)
+            other = self.run_script(SCRIPTS / "run-epic.sh", "--detach", manifest, ok=False)
+            self.assertNotEqual(other.returncode, 0)
+            self.assertIn("already running", other.stderr)
+            self.assertEqual(int((logdir / "run.pid").read_text()), pid)
+            self.assertIn("RUNNING", self.run_script(SCRIPTS / "epic-progress.sh", "44").stdout)
+        finally:
+            release.touch()
+        self.wait_for(lambda: "DONE" in (logdir / "run.out").read_text())
+        self.wait_for(lambda: not self.driver_alive(pid))
+        self.assertEqual([r["issue"] for r in self.records()], ["48"])
+        done = self.run_script(SCRIPTS / "epic-progress.sh", "44", ok=False)
+        self.assertEqual(done.returncode, 3)
+        self.assertIn("COMPLETE", done.stdout)
+
+    def test_detached_preflight_failure_cannot_show_an_earlier_completion(self):
+        logdir = self.repo / ".claude/dev-pipeline/epics/epic-44"
+        logdir.mkdir(parents=True)
+        (logdir / "epic.log").write_text("[epic #44] DONE — previous attempt\n")
+        (logdir / "run.out").write_text("previous log\n")
+        self.tracker.write_text(json.dumps({"states": {}}))
+        result = self.run_script(SCRIPTS / "run-epic.sh", "--detach", self.manifest(), ok=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(self.records(), [])
+        self.assertIn("previous log", (logdir / "run.out").read_text())
+        self.assertIn("cannot read epic issue", (logdir / "run.out").read_text())
+        progress = self.run_script(SCRIPTS / "epic-progress.sh", "44", ok=False)
+        self.assertEqual(progress.returncode, 3)
+        self.assertIn("DRIVER NOT RUNNING", progress.stdout)
+        self.assertNotIn("COMPLETE", progress.stdout)
+
+    @staticmethod
+    def driver_alive(pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def wait_for(self, condition):
+        deadline = time.monotonic() + 10
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, "timed out waiting for detached driver")
+            time.sleep(0.05)
 
     def test_epic_dependency_guard_and_manifest_validation(self):
         r = self.run_script(SCRIPTS / "run-epic.sh", self.manifest(order=[49]), ok=False)

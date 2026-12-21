@@ -130,6 +130,12 @@ slash-command shim  ──runs──▶  references/stages/<stage>.md   (orchest
 
 ## Notes / gotchas baked in
 
+- **Launch epics with `bash references/scripts/run-epic.sh --detach MANIFEST`** from the
+  [epic stage](references/stages/epic.md), using the installed script path. The launcher
+  starts the driver in its own process session so it survives shell cleanup, records its PID,
+  appends to `run.out` and refuses duplicate launches for a live epic. Use `epic-progress.sh`
+  to follow it. The plain invocation stays synchronous for tests and terminal use.
+
 - **State is per session id**, and always lives in the MAIN repo — resolved through git's *common*
   dir, so it is the same file whether you call it from the main checkout or a linked worktree.
   `PIPELINE_SESSION_ID` takes precedence; otherwise Codex uses `CODEX_THREAD_ID`, and Claude uses

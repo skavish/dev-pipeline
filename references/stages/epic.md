@@ -45,10 +45,11 @@ if [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; then echo WATCHING; e
 (`$LOGDIR` is defined here so the watch tick in §6 has it on a re-entry that skips §§1–5.)
 - **`WATCHING`** → driver alive. **Skip §§1–5** and go straight to the **watch tick (§6)**. Do not
   re-parse the epic, do not rewrite the manifest, do not relaunch.
-- **`FRESH`** → no live driver. If `epic.log` exists and shows `DONE`/`HALT`, this epic already
-  finished (or halted) — run `epic-progress.sh` once (§6), report, and stop. If `epic.log` exists but
-  is **not** terminal and the pid is dead, the detached driver **crashed** — show the tail of
-  `epics/epic-$EPIC/run.out`, say so, and stop. Otherwise it's a genuine first run → continue to §1.
+- **`FRESH`** means no live driver. If there is no `epic.log`, continue to §1.
+  Otherwise run `epic-progress.sh` once (§6). If the user explicitly requested a resume
+  after a crash or halt, verify the cause is fixed and check for unfinished worktrees, PRs
+  or a surviving child before retrying. Use the manifest from the latest launch or start
+  line in `epic.log` and go to §5. In all other cases report the result as in §6 and stop.
 
 ## 1. Read the epic (GitHub; use the YouTrack reference for that tracker)
 ```bash
@@ -86,19 +87,17 @@ the dependency edges enforced. This is a sanity check on the *orchestration plan
 approval. If anything looks wrong, fix the manifest before launching.
 
 ## 5. Launch the deterministic driver (detached)
-The driver spawns one session of the manifest's host per subtask and can run for hours, so it must outlive this
-turn: `nohup` + background, never a foreground call.
+Use the built-in launcher for both first runs and resumes. Run this command synchronously.
+It returns within a few seconds of starting the driver in a separate process session.
+Using a shell background job with `nohup` leaves the driver in the tool's process group,
+which the host can terminate when the shell exits.
 ```bash
-mkdir -p "$LOGDIR"
-nohup env PIPELINE_SKILL_DIR="$SKILL_DIR" PIPELINE_HOST="$PIPELINE_HOST" \
-  bash "$SKILL_DIR/references/scripts/run-epic.sh" "$MANIFEST" > "$LOGDIR/run.out" 2>&1 &
-DRIVER_PID=$!
-echo "$DRIVER_PID" > "$LOGDIR/run.pid"
-echo "epic #$EPIC orchestrator started (pid $DRIVER_PID)"
-sleep 2; kill -0 "$DRIVER_PID" 2>/dev/null || { echo "driver died immediately:"; cat "$LOGDIR/run.out"; }
+PIPELINE_SKILL_DIR="$SKILL_DIR" PIPELINE_HOST="$PIPELINE_HOST" \
+  bash "$SKILL_DIR/references/scripts/run-epic.sh" --detach "$MANIFEST"
 ```
-If it died immediately, read `run.out` — the usual causes are an unauthenticated `gh`, a malformed
-manifest, or the selected CLI not on PATH; all three are reported there explicitly. Then fall through to §6.
+If a driver is already running, attach at §6. For a startup error, report the diagnostic
+and the last lines of `run.out` if created. Otherwise continue to §6. Leave `run.pid` and
+the logs to the launcher.
 
 ## 6. Watch tick — surface progress into the session
 ```bash
@@ -107,7 +106,7 @@ bash "$SKILL_DIR/references/scripts/epic-progress.sh" "$EPIC"; echo "rc=$?"
 Relay its output verbatim, then act on the exit code:
 - **`rc=3` (terminal)** — COMPLETE, HALTED, or DRIVER-CRASHED. Give a short final report (for HALT,
   show the tail of the named `subtask-<n>.log`; for a crash, the tail of `run.out`). **Do not
-  reschedule.** On a fresh COMPLETE you may `rm -f "$LOGDIR/run.pid"`.
+  reschedule.**
 - **`rc=0` (still running)** — in Codex, or any host without a reliable wakeup tool, keep the turn
   active, wait up to 30 seconds, then check again. Use the host's process polling/wait tool where
   available and surface meaningful progress at least once a minute. Interactive Claude Code may

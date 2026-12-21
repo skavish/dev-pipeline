@@ -27,9 +27,8 @@ if [ ! -f "$EPIC_LOG" ]; then
 fi
 
 # The driver appends across relaunches (halt -> recover -> resume), so BOTH the printed
-# history and the terminal/active detection must look only at the segment after the LAST
-# "start —" line; otherwise a resumed epic shows a stale HALT from the previous run.
-RUN_SEG="$(awk '/start —/{buf=""} {buf=buf $0 ORS} END{printf "%s", buf}' "$EPIC_LOG")"
+# history and terminal detection must start at the latest launch, including preflight.
+RUN_SEG="$(awk '/^launch manifest:|start —/{buf=""} {buf=buf $0 ORS} END{printf "%s", buf}' "$EPIC_LOG")"
 
 echo "-- epic #$EPIC --------------------------------------"
 grep -aE '(start —|spawn #|merged #|already CLOSED|HALT —|DONE —)' <<<"$RUN_SEG" \
