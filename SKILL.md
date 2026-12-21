@@ -100,7 +100,8 @@ collide). The reviewer is always invoked through `references/scripts/run-reviewe
 ## Workflow 2 — the autonomous epic orchestrator
 `references/stages/epic.md`: parse an umbrella issue's subtasks + dependency graph into a frozen
 `manifest.json` (the one fuzzy step), then launch the deterministic driver
-`references/scripts/run-epic.sh`, which runs every open subtask through Workflow 1 **sequentially in
+`references/scripts/run-epic.sh --detach MANIFEST`, which starts a separate process session and
+runs every open subtask through Workflow 1 **sequentially in
 dependency order, fully autonomously** — each in a fresh instance of the initiating CLI with
 the autonomous-mode env var set (both gates non-interactive). It advances only when the selected
 tracker confirms a subtask is complete; halts (never cascades) on any failure; is resumable.

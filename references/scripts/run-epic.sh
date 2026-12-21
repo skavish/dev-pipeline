@@ -12,7 +12,7 @@
 # and, per subtask, spawns the session, waits, and advances only after tracker completion.
 # YouTrack completion additionally requires a verified GitHub PR merge.
 #
-# Usage: run-epic.sh <manifest.json>
+# Usage: run-epic.sh [--detach] <manifest.json>
 #   manifest shape:
 #     { "epic": 44, "order": [48, 49, 50], "deps": { "49": [48] }, "host": "codex", "model": null }
 #
@@ -21,7 +21,9 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/pipeline-lib.sh"
 
-MANIFEST="${1:?usage: run-epic.sh <manifest.json>}"
+DETACH=0
+if [ "${1:-}" = --detach ]; then DETACH=1; shift; fi
+MANIFEST="${1:?usage: run-epic.sh [--detach] <manifest.json>}"
 [ -f "$MANIFEST" ] || pipeline_die "manifest not found: $MANIFEST"
 pipeline_require python3 git
 
@@ -97,6 +99,9 @@ issue_state() {
 
 LOGDIR="$ROOT/$PIPELINE_RUNTIME_DIR/epics/epic-$EPIC"
 mkdir -p "$LOGDIR"
+if [ "$DETACH" = 1 ]; then
+  exec python3 "$SKILL_DIR/references/scripts/detach-epic.py" "$LOGDIR" "$MANIFEST"
+fi
 EPIC_LOG="$LOGDIR/epic.log"
 log() { echo "[epic #$EPIC] $*" | tee -a "$EPIC_LOG" >&2; }
 
